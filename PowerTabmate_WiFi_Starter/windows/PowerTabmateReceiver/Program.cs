@@ -111,6 +111,8 @@ internal sealed class ReceiverForm : Form
 
     private async Task HandleClient(TcpClient client, CancellationToken ct)
     {
+        try
+        {
         using (client)
         using (var stream = client.GetStream())
         using (var reader = new StreamReader(stream, Encoding.UTF8, true, 1024, true))
@@ -126,11 +128,54 @@ internal sealed class ReceiverForm : Form
                 if (AllowedCommands.Contains(line))
                 {
                     var command = line;
-                    try { BeginInvoke(new Action(() => SendShortcut(command))); } catch (Exception ex) { SetStatus("Atajo: " + ex.Message); }
+                    try
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            // Never allow a shortcut error to crash the receiver and drop Wi-Fi.
+                            try
+                            {
+                                SendShortcut(command);
+                                Log($"Comando recibido: {command}");
+                            }
+                            catch (Exception ex)
+                            {
+                                Log($"Error al ejecutar {command}: {ex}");
+                                SetStatus($"Error con {command}: {ex.Message}");
+                            }
+                        }));
+                    }
+                    catch (Exception ex)
+                    {
+                        Log($"Error al programar {command}: {ex}");
+                        SetStatus("Error al procesar comando: " + ex.Message);
+                    }
+                }
+                else
+                {
+                    Log("Comando ignorado: " + line);
                 }
             }
+            Log("Conexión Android cerrada.");
             SetStatus("Android desconectado. Esperando conexión…");
         }
+        }
+        catch (Exception ex)
+        {
+            Log("Error de conexión: " + ex);
+            SetStatus("Error de conexión: " + ex.Message);
+        }
+    }
+
+    private static void Log(string message)
+    {
+        try
+        {
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerTabmate");
+            Directory.CreateDirectory(folder);
+            File.AppendAllText(Path.Combine(folder, "receiver.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+        }
+        catch { /* Logging must never interrupt the receiver. */ }
     }
 
     private static readonly HashSet<string> AllowedCommands = ["UNDO", "REDO", "BRUSH", "ERASER", "EYEDROPPER", "HAND", "ZOOM_IN", "ZOOM_OUT", "ROTATE", "TAB", "SHIFT_TAB"];
