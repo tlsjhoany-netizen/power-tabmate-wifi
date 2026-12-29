@@ -178,11 +178,27 @@ private fun PowerTabmateScreen(scan: ((String) -> Unit) -> Unit, send: (String) 
                     Text("ROTACIÓN", color = Color.White, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                     Text("R + CLIC DERECHO", color = Color(0xFFBD8BFF), fontSize = 10.sp)
                     Spacer(Modifier.height(12.dp))
-                    Box(Modifier.size(70.dp).background(Color(0xFF160B28), CircleShape).border(2.dp, Purple, CircleShape)
-                        .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); send("ZOOM_IN"); while (true) { val e = awaitPointerEvent(); if (e.changes.none { it.pressed }) break } } }, contentAlignment = Alignment.Center) {
-                        Text("+", color = Color.White, fontSize = 42.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Light)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            SmallActionKey("↶", "UNDO") { send("UNDO") }
+                            SmallActionKey("↷", "REDO") { send("REDO") }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(70.dp).background(Color(0xFF160B28), CircleShape).border(2.dp, Purple, CircleShape)
+                                .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); send("ZOOM_IN"); while (true) { val e = awaitPointerEvent(); if (e.changes.none { it.pressed }) break } } }, contentAlignment = Alignment.Center) {
+                                Text("+", color = Color.White, fontSize = 42.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Light)
+                            }
+                            Text("ACERCAR", color = Muted, fontSize = 8.sp)
+                        }
                     }
-                    Text("ACERCAR", color = Muted, fontSize = 8.sp)
                 }
                 Column(Modifier.weight(0.82f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text("ZOOM", color = Color(0xFFCE8BFF), fontSize = 17.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = 2.sp)
@@ -205,6 +221,24 @@ private fun PowerTabmateScreen(scan: ((String) -> Unit) -> Unit, send: (String) 
 private fun NeonKey(symbol: String, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Button(onClick = onClick, modifier = modifier.height(62.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10091D)), contentPadding = PaddingValues(8.dp)) {
         Text(symbol, color = Color.White, fontSize = 25.sp); Spacer(Modifier.width(8.dp)); Text(label, color = Color.White, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    }
+}
+
+
+@Composable
+private fun SmallActionKey(symbol: String, label: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.size(width = 52.dp, height = 38.dp),
+        shape = RoundedCornerShape(10.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF160B28)),
+        contentPadding = PaddingValues(2.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            Text(symbol, color = Color.White, fontSize = 17.sp)
+            Spacer(Modifier.width(2.dp))
+            Text(label, color = Color.White, fontSize = 8.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        }
     }
 }
 
