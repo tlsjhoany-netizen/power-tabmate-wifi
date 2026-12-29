@@ -81,9 +81,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Synchronized private fun sendCommand(command: String) {
-        try { writer?.apply { write("$command\n"); flush() } }
-        catch (_: Exception) { closeConnection(); runOnUiThread { statusCallback?.invoke("Conexión perdida") } }
+    // Los comandos de red se envían en un hilo de fondo. Android no permite
+    // realizar operaciones de socket desde el hilo principal de la interfaz.
+    private val sendLock = Any()
+
+    private fun sendCommand(command: String) {
+        thread(name = "PowerTabmate-send") {
+            try {
+                synchronized(sendLock) {
+                    val activeWriter = writer ?: throw IllegalStateException("No hay una conexión activa")
+                    activeWriter.write("$command\n")
+                    activeWriter.flush()
+                }
+            } catch (e: Exception) {
+                closeConnection()
+                runOnUiThread {
+                    statusCallback?.invoke("Conexión perdida: ${e.javaClass.simpleName}")
+                }
+            }
+        }
     }
 
     @Synchronized private fun closeConnection() {
