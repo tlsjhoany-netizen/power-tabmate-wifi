@@ -166,6 +166,8 @@ internal sealed class ReceiverForm : Form
     {
         if (command == "TAB") { SendKeys.SendWait("{TAB}"); return; }
         if (command == "SHIFT_TAB") { SendKeys.SendWait("+{TAB}"); return; }
+        if (command == "UNDO") { SendKeys.SendWait("^z"); return; }
+        if (command == "REDO") { SendKeys.SendWait("^y"); return; }
         if (command == "ZOOM_IN") { MouseWheel(120); return; }
         if (command == "ZOOM_OUT") { MouseWheel(-120); return; }
         if (command.StartsWith("WHEEL|", StringComparison.Ordinal))
