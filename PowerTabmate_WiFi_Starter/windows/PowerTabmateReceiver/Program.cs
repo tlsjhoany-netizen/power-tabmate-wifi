@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 using QRCoder;
@@ -109,94 +110,161 @@ internal sealed class ReceiverForm : Form
         }
     }
 
+    private sealed class ClientGestureState
+    {
+        public bool RotationHeld;
+        public bool SpaceHeld;
+    }
+
     private async Task HandleClient(TcpClient client, CancellationToken ct)
     {
+        var gestureState = new ClientGestureState();
         try
         {
-        using (client)
-        using (var stream = client.GetStream())
-        using (var reader = new StreamReader(stream, Encoding.UTF8, true, 1024, true))
-        using (var writer = new StreamWriter(stream, new UTF8Encoding(false), 1024, true) { AutoFlush = true })
-        {
-            var auth = await reader.ReadLineAsync(ct);
-            if (auth != "AUTH|" + token) { await writer.WriteLineAsync("DENIED"); return; }
-            await writer.WriteLineAsync("OK");
-            SetStatus("Android conectado. Abre Clip Studio y usa el mando.");
-            string? line;
-            while (!ct.IsCancellationRequested && (line = await reader.ReadLineAsync(ct)) != null)
+            client.NoDelay = true;
+            client.ReceiveBufferSize = 4096;
+            client.SendBufferSize = 4096;
+            using (client)
+            using (var stream = client.GetStream())
+            using (var reader = new StreamReader(stream, Encoding.UTF8, true, 1024, true))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(false), 1024, true) { AutoFlush = true })
             {
-                if (AllowedCommands.Contains(line))
+                var auth = await reader.ReadLineAsync(ct);
+                if (auth != "AUTH|" + token) { await writer.WriteLineAsync("DENIED"); return; }
+                await writer.WriteLineAsync("OK");
+                SetStatus("Android conectado. Abre Clip Studio y usa el mando.");
+                string? line;
+                while (!ct.IsCancellationRequested && (line = await reader.ReadLineAsync(ct)) != null)
                 {
-                    var command = line;
+                    var command = line.Trim();
+                    if (command.Length == 0 || command.Length > 100) continue;
                     try
                     {
-                        BeginInvoke(new Action(() =>
-                        {
-                            // Never allow a shortcut error to crash the receiver and drop Wi-Fi.
-                            try
-                            {
-                                SendShortcut(command);
-                                Log($"Comando recibido: {command}");
-                            }
-                            catch (Exception ex)
-                            {
-                                Log($"Error al ejecutar {command}: {ex}");
-                                SetStatus($"Error con {command}: {ex.Message}");
-                            }
-                        }));
+                        BeginInvoke(new Action(() => ProcessCommand(command, gestureState)));
                     }
-                    catch (Exception ex)
-                    {
-                        Log($"Error al programar {command}: {ex}");
-                        SetStatus("Error al procesar comando: " + ex.Message);
-                    }
-                }
-                else
-                {
-                    Log("Comando ignorado: " + line);
+                    catch (InvalidOperationException) { break; }
                 }
             }
-            Log("Conexión Android cerrada.");
+        }
+        catch (IOException) { }
+        catch (SocketException) { }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            // Si el móvil se desconecta mientras mantiene un gesto, liberar siempre las teclas.
+            try
+            {
+                if (!IsDisposed && IsHandleCreated)
+                    BeginInvoke(new Action(() => ReleaseHeldInputs(gestureState.RotationHeld, gestureState.SpaceHeld)));
+            }
+            catch { }
             SetStatus("Android desconectado. Esperando conexión…");
         }
-        }
-        catch (Exception ex)
-        {
-            Log("Error de conexión: " + ex);
-            SetStatus("Error de conexión: " + ex.Message);
-        }
     }
 
-    private static void Log(string message)
+    private void ProcessCommand(string command, ClientGestureState state)
     {
-        try
+        if (command == "TAB") { SendKeys.SendWait("{TAB}"); return; }
+        if (command == "SHIFT_TAB") { SendKeys.SendWait("+{TAB}"); return; }
+        if (command == "ZOOM_IN") { MouseWheel(120); return; }
+        if (command == "ZOOM_OUT") { MouseWheel(-120); return; }
+        if (command.StartsWith("WHEEL|", StringComparison.Ordinal))
         {
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerTabmate");
-            Directory.CreateDirectory(folder);
-            File.AppendAllText(Path.Combine(folder, "receiver.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+            if (int.TryParse(command.AsSpan(6), out var delta)) MouseWheel(Math.Clamp(delta, -1200, 1200));
+            return;
         }
-        catch { /* Logging must never interrupt the receiver. */ }
+        if (command == "ROTATE_START")
+        {
+            if (!state.RotationHeld) { KeyDown(0x52); MouseButtonDown(0x0008); state.RotationHeld = true; }
+            return;
+        }
+        if (command.StartsWith("ROTATE_MOVE|", StringComparison.Ordinal))
+        {
+            var parts = command.Split('|');
+            if (parts.Length == 3 && int.TryParse(parts[1], out var dx) && int.TryParse(parts[2], out var dy) && state.RotationHeld)
+                MouseMove(Math.Clamp(dx * 2, -1000, 1000), Math.Clamp(dy * 2, -1000, 1000));
+            return;
+        }
+        if (command == "ROTATE_END")
+        {
+            if (state.RotationHeld) { MouseButtonUp(0x0010); KeyUp(0x52); state.RotationHeld = false; }
+            return;
+        }
+        if (command == "SPACE_DOWN") { if (!state.SpaceHeld) { KeyDown(0x20); state.SpaceHeld = true; } return; }
+        if (command == "SPACE_UP") { if (state.SpaceHeld) { KeyUp(0x20); state.SpaceHeld = false; } return; }
+        if (command == "BRUSH_SIZE_UP") { BrushSizeClick(); return; }
     }
 
-    private static readonly HashSet<string> AllowedCommands = ["UNDO", "REDO", "BRUSH", "ERASER", "EYEDROPPER", "HAND", "ZOOM_IN", "ZOOM_OUT", "ROTATE", "TAB", "SHIFT_TAB"];
-
-    private static void SendShortcut(string command)
+    private static void ReleaseHeldInputs(bool rotationHeld, bool spaceHeld)
     {
-        string keys = command switch
-        {
-            "UNDO" => "^z", "REDO" => "^y", "BRUSH" => "b", "ERASER" => "e",
-            "EYEDROPPER" => "i", "HAND" => " ", "ZOOM_IN" => "^{+}",
-            "ZOOM_OUT" => "^-", "ROTATE" => "r", "TAB" => "{TAB}",
-            "SHIFT_TAB" => "+{TAB}", _ => ""
-        };
-        if (keys.Length > 0) SendKeys.SendWait(keys);
+        if (rotationHeld) { MouseButtonUp(0x0010); KeyUp(0x52); }
+        if (spaceHeld) KeyUp(0x20);
     }
 
     private void SetStatus(string message)
     {
-        if (IsDisposed) return;
-        if (InvokeRequired) BeginInvoke(new Action(() => status.Text = message));
-        else status.Text = message;
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            if (InvokeRequired) BeginInvoke(new Action(() => status.Text = message));
+            else status.Text = message;
+        }
+        catch { }
+    }
+
+    private static void BrushSizeClick()
+    {
+        KeyDown(0x11); // Ctrl
+        KeyDown(0x10); // Shift
+        MouseButtonDown(0x0002); // left button
+        MouseButtonUp(0x0004);
+        KeyUp(0x10);
+        KeyUp(0x11);
+    }
+
+    private static void MouseWheel(int delta) => SendMouse(0, 0, unchecked((uint)delta), 0x0800);
+    private static void MouseMove(int dx, int dy) => SendMouse(dx, dy, 0, 0x0001);
+    private static void MouseButtonDown(uint flag) => SendMouse(0, 0, 0, flag);
+    private static void MouseButtonUp(uint flag) => SendMouse(0, 0, 0, flag);
+    private static void KeyDown(ushort vk) => SendKeyboard(vk, 0);
+    private static void KeyUp(ushort vk) => SendKeyboard(vk, 0x0002);
+
+    private static void SendMouse(int dx, int dy, uint data, uint flags)
+    {
+        var input = new INPUT { type = 0, U = new INPUTUNION { mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags } } };
+        SendInput(1, [input], Marshal.SizeOf<INPUT>());
+    }
+
+    private static void SendKeyboard(ushort vk, uint flags)
+    {
+        var input = new INPUT { type = 1, U = new INPUTUNION { ki = new KEYBDINPUT { wVk = vk, dwFlags = flags } } };
+        SendInput(1, [input], Marshal.SizeOf<INPUT>());
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT { public uint type; public INPUTUNION U; }
+    [StructLayout(LayoutKind.Explicit)]
+    private struct INPUTUNION
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx, dy;
+        public uint mouseData, dwFlags, time;
+        public UIntPtr dwExtraInfo;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT
+    {
+        public ushort wVk, wScan;
+        public uint dwFlags, time;
+        public UIntPtr dwExtraInfo;
     }
 
     protected override void Dispose(bool disposing)
